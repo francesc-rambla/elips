@@ -348,6 +348,7 @@ window.cloudSync = cloudSync;
 const handleActivateCloudSync = async () => {
   try {
     await activateCloudSync(currentProjectName.value, activeDocName.value);
+    bumpCloudLinkVersion();
   } catch (e) {
     alert(`Error en activar la sincronització al núvol: ${e.message}`);
   }
@@ -380,6 +381,7 @@ const handleOpenCloudProjectFromListing = async (projectId, projectName) => {
 const handleDeactivateCloudSync = async () => {
   await deactivateCloudSync();
   localStorage.removeItem(`${currentProjectName.value}:cloudProjectId`);
+  bumpCloudLinkVersion();
 };
 const handleAddCloudProjectMember = async (email) => {
   try {
@@ -425,13 +427,35 @@ watch(isCollabPanelOpen, (open) => { if (open) refreshMyCloudProjects(); });
 // és llegit/consumit per `CollabPanel.vue` (Fase 36).
 const pendingCloudConflicts = ref([]);
 window.pendingCloudConflicts = pendingCloudConflicts;
+
+// Fase 38 (visibilitat): localStorage no és reactiu per si sol -- aquest
+// comptador es fa servir NOMÉS perquè `workspaceCloudStatus` sàpiga quan
+// cal rellegir-lo. Qualsevol punt que vincula/desvincula un projecte local
+// d'un identificador de núvol (escombrat automàtic, activar/desactivar,
+// unir-se, resoldre un conflicte) crida `bumpCloudLinkVersion()`.
+const cloudLinkVersion = ref(0);
+const bumpCloudLinkVersion = () => { cloudLinkVersion.value++; };
+const isProjectCloudLinked = (name) => {
+  void cloudLinkVersion.value;
+  return !!localStorage.getItem(`${name}:cloudProjectId`);
+};
+// Estat de sincronització de TOT l'espai de treball local, consumit per
+// `CollabPanel.vue` (visibilitat -- quins projectes ja estan sincronitzats,
+// quins no, i quins tenen un conflicte de nom pendent) i pel llistat de
+// "Gestió de Projectes" (icona núvol / check verd per projecte).
+const workspaceCloudStatus = computed(() => savedProjectsList.value.map((name) => ({
+  name,
+  isCurrent: name === currentProjectName.value,
+  linked: isProjectCloudLinked(name),
+  hasPendingConflict: pendingCloudConflicts.value.some((c) => c.localName === name),
+})));
 const syncWholeWorkspaceWithCloud = async () => {
   if (!cloudCurrentUser.value) return;
   try {
     await syncWholeWorkspace({
       savedProjectNames: savedProjectsList.value,
       isLinked: (name) => !!localStorage.getItem(`${name}:cloudProjectId`),
-      linkProject: (name, id) => localStorage.setItem(`${name}:cloudProjectId`, id),
+      linkProject: (name, id) => { localStorage.setItem(`${name}:cloudProjectId`, id); bumpCloudLinkVersion(); },
       listMyCloudProjects,
       readLocalProjectSnapshot,
       seedCloudProjectFromSnapshot,
@@ -446,6 +470,17 @@ const syncWholeWorkspaceWithCloud = async () => {
   } catch (e) {
     store.addLog(`Error en sincronitzar l'espai de treball amb el núvol: ${e.message}`, 'warning');
   }
+  // Si el projecte ACTIU acaba de quedar vinculat per l'escombrat de dalt
+  // (cas sense xoc -- la còpia de seguretat l'ha creat i enllaçat ara
+  // mateix), `seedCloudProjectFromSnapshot` només hi escriu una instantània
+  // d'un sol cop -- mai vincula el motor de canals en viu (`onSnapshot`,
+  // `cloudSyncStatus`) perquè no sap que es tracta precisament del projecte
+  // que s'està editant ara mateix. Sense aquesta crida, les edicions
+  // d'aquesta mateixa sessió no es sincronitzarien fins a la pròxima
+  // recàrrega de la pàgina -- `tryAutoReconnectCloudSync` ja és idempotent
+  // (no fa res si ja està connectant/connectat o si encara no hi ha enllaç,
+  // p. ex. perquè ha quedat pendent d'un conflicte).
+  await tryAutoReconnectCloudSync(currentProjectName.value);
 };
 
 // Fase 27 (vegeu el pla): reconnexió transparent a la sincronització al
@@ -491,6 +526,7 @@ const resolveCloudConflictCreateNew = async (conflict) => {
   const id = crypto.randomUUID();
   await seedCloudProjectFromSnapshot(id, newCloudName, localSnapshot);
   localStorage.setItem(`${conflict.localName}:cloudProjectId`, id);
+  bumpCloudLinkVersion();
   removeCloudConflict(conflict.localName);
   if (conflict.localName === currentProjectName.value) await tryAutoReconnectCloudSync(conflict.localName);
   store.addLog(`S'ha creat un projecte nou al núvol ("${newCloudName}") per al projecte local '${conflict.localName}'.`, 'success');
@@ -501,6 +537,7 @@ const resolveCloudConflictOverwriteCloud = async (conflict) => {
   const localSnapshot = await readLocalProjectSnapshot(conflict.localName);
   await overwriteCloudProjectContent(conflict.cloudProjectId, localSnapshot);
   localStorage.setItem(`${conflict.localName}:cloudProjectId`, conflict.cloudProjectId);
+  bumpCloudLinkVersion();
   removeCloudConflict(conflict.localName);
   if (conflict.localName === currentProjectName.value) await tryAutoReconnectCloudSync(conflict.localName);
   store.addLog(`El projecte al núvol s'ha sobreescrit amb el contingut local de '${conflict.localName}'.`, 'success');
@@ -515,12 +552,14 @@ const resolveCloudConflictOverwriteCloud = async (conflict) => {
 const resolveCloudConflictOverwriteLocal = async (conflict) => {
   if (conflict.localName === currentProjectName.value) {
     localStorage.setItem(`${conflict.localName}:cloudProjectId`, conflict.cloudProjectId);
+    bumpCloudLinkVersion();
     removeCloudConflict(conflict.localName);
     await activateCloudSync(conflict.localName, activeDocName.value);
   } else {
     const cloudSnapshot = await fetchCloudProjectSnapshotOnce(conflict.cloudProjectId);
     await writeLocalProjectSnapshot(conflict.localName, cloudSnapshot);
     localStorage.setItem(`${conflict.localName}:cloudProjectId`, conflict.cloudProjectId);
+    bumpCloudLinkVersion();
     removeCloudConflict(conflict.localName);
   }
   store.addLog(`El projecte local '${conflict.localName}' s'ha sobreescrit amb el contingut del núvol.`, 'success');
@@ -542,6 +581,7 @@ const resolveCloudConflictMerge = async (conflict) => {
   }
   await overwriteCloudProjectContent(conflict.cloudProjectId, result.mergedSnapshot);
   localStorage.setItem(`${conflict.localName}:cloudProjectId`, conflict.cloudProjectId);
+  bumpCloudLinkVersion();
   removeCloudConflict(conflict.localName);
   if (conflict.localName === currentProjectName.value) await activateCloudSync(conflict.localName, activeDocName.value);
   store.addLog(`El projecte '${conflict.localName}' s'ha fusionat correctament amb el del núvol.`, 'success');
@@ -1019,6 +1059,7 @@ const joinCloudProjectAsNewLocalProject = async (projectId, remoteProjectName) =
   const localName = dedupeProjectName(remoteProjectName, savedProjectsList.value);
   await initializeAndSwitchToNewProject(localName);
   await joinCloudProject(localName, projectId, 'Document Principal');
+  bumpCloudLinkVersion();
   isCollabPanelOpen.value = false;
   store.addLog(`T'has unit al projecte al núvol '${remoteProjectName}' -- se n'ha creat una còpia local com a '${localName}'.`, 'success');
 };
@@ -3827,14 +3868,29 @@ const generateDocuments = async () => {
                 :style="{ borderColor: pName === currentProjectName ? 'var(--color-primary)' : 'var(--border-color)', background: pName === currentProjectName ? 'rgba(59, 130, 246, 0.05)' : 'var(--bg-secondary)' }"
               >
                 <div style="display: flex; flex-direction: column; gap: 2px;">
-                  <span style="font-size: 0.95rem; font-weight: 600; font-family: monospace; color: var(--text-primary);">
+                  <span style="font-size: 0.95rem; font-weight: 600; font-family: monospace; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
+                    <span
+                      v-if="isProjectCloudLinked(pName)"
+                      title="Sincronitzat amb el núvol"
+                      style="color: var(--color-success, #16a34a); font-size: 0.85rem;"
+                    >✅</span>
+                    <span
+                      v-else-if="workspaceCloudStatus.find(p => p.name === pName)?.hasPendingConflict"
+                      title="Conflicte de nom pendent de resoldre amb el núvol (obre Col·laboració)"
+                      style="color: var(--color-warning, #d97706); font-size: 0.85rem;"
+                    >⚠️</span>
+                    <span
+                      v-else-if="cloudAuthStatus !== 'unconfigured'"
+                      title="Encara no sincronitzat amb el núvol"
+                      style="color: var(--text-muted); font-size: 0.85rem;"
+                    >☁️</span>
                     {{ pName }}
-                    <span v-if="pName === currentProjectName" style="color: var(--color-primary); font-size: 0.75rem; font-weight: bold; margin-left: 6px;">
+                    <span v-if="pName === currentProjectName" style="color: var(--color-primary); font-size: 0.75rem; font-weight: bold; margin-left: 2px;">
                       (Actiu)
                     </span>
                   </span>
                 </div>
-                
+
                 <div style="display: flex; gap: 6px;">
                   <button 
                     class="btn btn-secondary" 
@@ -4054,6 +4110,7 @@ const generateDocuments = async () => {
       :is-cloud-project-owner="isCloudProjectOwner()"
       :my-cloud-projects="myCloudProjects"
       :pending-cloud-conflicts="pendingCloudConflicts"
+      :workspace-cloud-status="workspaceCloudStatus"
       @close="isCollabPanelOpen = false"
       @resolve-cloud-conflict="handleResolveCloudConflict"
       @connect="handleConnectCollabFolder"

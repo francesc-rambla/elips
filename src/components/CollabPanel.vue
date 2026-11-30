@@ -75,6 +75,11 @@ const props = defineProps({
   // ({localName, cloudProjectId, cloudProjectName}[]), pendents de
   // resoldre amb una de les quatre opcions.
   pendingCloudConflicts: { type: Array, default: () => [] },
+  // Fase 38 (visibilitat): estat de sincronització de TOT l'espai de
+  // treball local -- ({name, isCurrent, linked, hasPendingConflict}[]),
+  // un element per cada nom de `savedProjectsList`, independent de quin
+  // sigui el projecte ACTIU ara mateix.
+  workspaceCloudStatus: { type: Array, default: () => [] },
 });
 
 const emit = defineEmits([
@@ -476,7 +481,66 @@ const copyToClipboard = async (text) => {
                 <button type="button" class="btn-icon-only" style="border: none; background: none; cursor: pointer; font-size: 0.74rem; color: var(--text-muted);" @click="emit('cloud-sign-out')">Tanca la sessió</button>
               </div>
 
-              <div style="display: flex; justify-content: space-between; align-items: center;">
+              <!-- Fase 38 (visibilitat): estat de sincronització de TOT
+                   l'espai de treball local, independent de quin projecte
+                   estigui actiu ara mateix. -->
+              <div v-if="workspaceCloudStatus.length" style="display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border-color); padding-top: 8px;">
+                <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">Estat de la còpia de seguretat de l'espai de treball</span>
+                <div v-for="proj in workspaceCloudStatus" :key="proj.name" style="display: flex; justify-content: space-between; align-items: center; font-size: 0.8rem;">
+                  <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                    {{ proj.name }}
+                    <span v-if="proj.isCurrent" style="font-size: 0.7rem; color: var(--color-primary);">(actiu)</span>
+                  </span>
+                  <span v-if="proj.linked" style="color: var(--color-success, #16a34a); font-size: 0.78rem; flex-shrink: 0;">✅ Sincronitzat</span>
+                  <span v-else-if="proj.hasPendingConflict" style="color: var(--color-warning, #d97706); font-size: 0.78rem; flex-shrink: 0;">⚠️ Conflicte pendent</span>
+                  <span v-else style="color: var(--text-muted); font-size: 0.78rem; flex-shrink: 0;">☁️ No sincronitzat</span>
+                </div>
+              </div>
+
+              <!-- Fase 38 (abans, Fase 31): el llistat "Projectes als quals
+                   tens accés" i el camp d'unir-se per identificador NO
+                   depenen del projecte local ACTIU -- es mostren sempre
+                   que hi ha sessió, encara que el projecte actiu ja estigui
+                   sincronitzat (abans quedaven amagats darrere d'aquest cas,
+                   fent-los impossibles de trobar des d'un altre navegador). -->
+              <div v-if="myCloudProjects.length" style="display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--border-color); padding-top: 8px;">
+                <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">Projectes als quals tens accés</span>
+                <div v-for="proj in myCloudProjects" :key="proj.projectId" style="display: flex; justify-content: space-between; align-items: center; font-size: 0.82rem; gap: 8px;">
+                  <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                    {{ proj.projectName }}
+                    <span style="font-size: 0.7rem; color: var(--text-muted);">({{ proj.ownerEmail === cloudCurrentUserEmail ? 'el teu' : proj.ownerEmail }})</span>
+                  </span>
+                  <button
+                    class="btn btn-secondary"
+                    style="width: auto; padding: 3px 10px; font-size: 0.74rem; flex-shrink: 0;"
+                    @click="emit('open-cloud-project', proj.projectId, proj.projectName)"
+                  >
+                    Obre
+                  </button>
+                </div>
+              </div>
+
+              <div style="display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--border-color); padding-top: 8px;">
+                <label style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary);">O uneix-te amb un identificador</label>
+                <input
+                  type="text"
+                  v-model="cloudJoinIdInput"
+                  class="data-input"
+                  placeholder="Identificador del projecte..."
+                  style="font-size: 0.82rem; height: 30px; padding: 2px 8px; font-family: monospace;"
+                  @keyup.enter="submitJoinCloudProject"
+                >
+                <button
+                  class="btn btn-secondary"
+                  style="width: auto; padding: 5px 12px; font-size: 0.78rem; align-self: flex-start;"
+                  :disabled="!cloudJoinIdInput.trim()"
+                  @click="submitJoinCloudProject"
+                >
+                  Uneix-te
+                </button>
+              </div>
+
+              <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--border-color); padding-top: 8px;">
                 <span style="font-size: 0.85rem; color: var(--text-secondary);">Projecte al núvol:</span>
                 <span style="font-size: 0.85rem; font-weight: 700;" :style="{ color: cloudSyncStatus === 'connected' ? 'var(--color-success, #16a34a)' : (cloudSyncStatus === 'error' ? 'var(--color-danger, #dc2626)' : 'var(--text-primary)') }">
                   {{ cloudSyncStatusLabel[cloudSyncStatus] || cloudSyncStatus }}
@@ -544,47 +608,6 @@ const copyToClipboard = async (text) => {
                   en iniciar sessió. Fes servir aquest botó només per reintentar-ho si
                   no s'ha fet sol, o si acabes de crear aquest projecte.
                 </p>
-
-                <!-- Fase 31: llistat pel nom real -- per sobre del camp
-                     d'enganxar un identificador, que queda com a reserva
-                     (p. ex. si encara no ets a la llista perquè t'acaben
-                     d'afegir i no has tornat a obrir aquest panell). -->
-                <div v-if="myCloudProjects.length" style="display: flex; flex-direction: column; gap: 6px; margin-top: 8px; border-top: 1px solid var(--border-color); padding-top: 8px;">
-                  <span style="font-size: 0.8rem; font-weight: 600; color: var(--text-secondary);">Projectes als quals tens accés</span>
-                  <div v-for="proj in myCloudProjects" :key="proj.projectId" style="display: flex; justify-content: space-between; align-items: center; font-size: 0.82rem; gap: 8px;">
-                    <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
-                      {{ proj.projectName }}
-                      <span style="font-size: 0.7rem; color: var(--text-muted);">({{ proj.ownerEmail === cloudCurrentUserEmail ? 'el teu' : proj.ownerEmail }})</span>
-                    </span>
-                    <button
-                      class="btn btn-secondary"
-                      style="width: auto; padding: 3px 10px; font-size: 0.74rem; flex-shrink: 0;"
-                      @click="emit('open-cloud-project', proj.projectId, proj.projectName)"
-                    >
-                      Obre
-                    </button>
-                  </div>
-                </div>
-
-                <div style="display: flex; flex-direction: column; gap: 4px; margin-top: 4px;">
-                  <label style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary);">O uneix-te amb un identificador</label>
-                  <input
-                    type="text"
-                    v-model="cloudJoinIdInput"
-                    class="data-input"
-                    placeholder="Identificador del projecte..."
-                    style="font-size: 0.82rem; height: 30px; padding: 2px 8px; font-family: monospace;"
-                    @keyup.enter="submitJoinCloudProject"
-                  >
-                  <button
-                    class="btn btn-secondary"
-                    style="width: auto; padding: 5px 12px; font-size: 0.78rem; align-self: flex-start;"
-                    :disabled="!cloudJoinIdInput.trim()"
-                    @click="submitJoinCloudProject"
-                  >
-                    Uneix-te
-                  </button>
-                </div>
               </template>
             </div>
             <form v-else style="display: flex; flex-direction: column; gap: 6px;" @submit.prevent="submitCloudSignIn">
