@@ -1969,6 +1969,32 @@ const importProjectZip = async (file) => {
 
     store.addLog(`Projecte '${pName}' restaurat correctament des del fitxer ZIP.`, 'success');
     alert(`El projecte '${pName}' s'ha carregat i restaurat satisfactòriament!`);
+    // Fase 40: a diferència de createNewProject (que SEMPRE crea un nom
+    // genuïnament nou -- rebutja noms ja existents abans d'arribar aquí),
+    // importar un ZIP sovint reutilitza el nom d'un projecte que JA estava
+    // sincronitzat al núvol (el cas d'ús real de "restaura una còpia de
+    // seguretat"). Si es deixés que `tryAutoReconnectCloudSync` de sota es
+    // limités a reconnectar (`seed:false`), el primer `onSnapshot` del
+    // canal aplicaria la instantània VELLA del núvol per sobre del
+    // contingut acabat d'importar -- bug real reportat per l'usuari
+    // ("la configuració de la visualització de dades, les fórmules, les
+    // etiquetes deixen de funcionar correctament" just després d'importar
+    // un ZIP sobre un projecte ja sincronitzat). Cal sobreescriure el
+    // núvol amb el contingut acabat d'importar ABANS de tornar a
+    // connectar-s'hi -- mateixa primitiva que l'opció (b) de la resolució
+    // de conflictes (Fase 36), aquí aplicada automàticament perquè
+    // restaurar un ZIP és, per definició, una substitució volguda del
+    // contingut.
+    const existingCloudId = localStorage.getItem(`${pName}:cloudProjectId`);
+    if (existingCloudId) {
+      try {
+        const freshSnapshot = await readLocalProjectSnapshot(pName);
+        await overwriteCloudProjectContent(existingCloudId, freshSnapshot);
+        store.addLog(`El projecte al núvol s'ha actualitzat amb el contingut acabat d'importar del ZIP.`, 'info');
+      } catch (e) {
+        store.addLog(`Error en actualitzar el projecte al núvol amb el contingut del ZIP: ${e.message}`, 'warning');
+      }
+    }
     // Fase 35: mateix criteri que createNewProject -- si ja hi ha sessió al
     // núvol, aquest projecte (nou o sobreescrit) queda cobert de seguida.
     await syncWholeWorkspaceWithCloud();
