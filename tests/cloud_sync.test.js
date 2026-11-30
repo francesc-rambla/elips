@@ -1238,6 +1238,30 @@ describe('useCloudSync (Fase 30: identitat real del projecte + índex "projectes
     // s'hi ha intentat tocar res (seguiria igual, però ho fem explícit).
     expect(backend.docsStore.get(`projects/${preExistingId}/_access/doc`).projectName).toBe('Projecte Antic Compartit');
   });
+
+  it('Fase 39: backfillUserProjectIndex (exportada) repara un projecte "adormit" -- vinculat localment però mai reconnectat com a actiu', async () => {
+    // A diferència dels dos tests anteriors (que passen per
+    // `activateCloudSync`, és a dir "aquest projecte és l'actiu ara
+    // mateix"), aquí es crida la funció exportada DIRECTAMENT -- mateix
+    // cas que `backfillWorkspaceCloudIndex` (useWorkspaceCloudBackup.js)
+    // explota per reparar TOTS els projectes ja vinculats en un sol
+    // escombrat, no només el que es passi a reconnectar.
+    const backend = makeFakeFirestoreBackend();
+    const dormantId = 'projecte-adormit';
+    backend.docsStore.set(`projects/${dormantId}/_access/doc`, {
+      ownerEmail: 'owner@test.com',
+      memberEmails: ['owner@test.com'],
+      projectName: 'ProjecteAdormit',
+    });
+    const ownerAuth = makeCloudAuth('owner@test.com');
+    const ownerCloud = useCloudSync(ownerAuth, backend.createClientFor('owner@test.com'));
+
+    expect(await ownerCloud.listMyCloudProjects()).toEqual([]);
+    await ownerCloud.backfillUserProjectIndex(dormantId, 'owner@test.com', 'ProjecteAdormit');
+    expect(await ownerCloud.listMyCloudProjects()).toEqual([
+      { projectId: dormantId, projectName: 'ProjecteAdormit', ownerEmail: 'owner@test.com' },
+    ]);
+  });
 });
 
 describe('useCloudSync (Fase 32: indicador de progrés durant la sincronització inicial)', () => {

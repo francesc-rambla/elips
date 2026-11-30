@@ -1281,16 +1281,17 @@ export function useCloudSync(cloudAuth, getDb = defaultGetFirestoreModule, exter
   // (propietari o no) sempre pot refer la SEVA PRÒPIA entrada a
   // `userProjects/`.
   async function backfillUserProjectIndex(projectId, email, localProjectName) {
+    const clean = normalizeEmail(email);
     try {
       const { db, mod } = await getDb();
       const accessSnap = await mod.getDoc(mod.doc(db, 'projects', projectId, '_access', 'doc'));
       if (!accessSnap.exists()) return;
       const data = accessSnap.data();
       const canonicalName = data.projectName || localProjectName;
-      if (!data.projectName && data.ownerEmail === email) {
+      if (!data.projectName && data.ownerEmail === clean) {
         await mod.updateDoc(mod.doc(db, 'projects', projectId, '_access', 'doc'), { projectName: canonicalName });
       }
-      await writeUserProjectIndexEntry(email, projectId, canonicalName, data.ownerEmail);
+      await writeUserProjectIndexEntry(clean, projectId, canonicalName, data.ownerEmail);
     } catch (e) {
       // Best-effort -- mai bloqueja la reconnexió normal si falla (p. ex.
       // una regla de seguretat vella encara no actualitzada en algun entorn).
@@ -1485,6 +1486,7 @@ export function useCloudSync(cloudAuth, getDb = defaultGetFirestoreModule, exter
     addProjectMember,
     removeProjectMember,
     listMyCloudProjects,
+    backfillUserProjectIndex,
     seedCloudProjectFromSnapshot,
     overwriteCloudProjectContent,
     fetchCloudProjectSnapshotOnce,

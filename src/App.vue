@@ -29,7 +29,7 @@ import { useCollabRealtime, generateSessionCredentials, normalizeSignalingServer
 import { getDisplayNameOrFallback, setDisplayName as setCollabDisplayName, getUserColor } from './composables/useCollabIdentity';
 import { useCloudAuth } from './composables/useCloudAuth';
 import { useCloudSync } from './composables/useCloudSync';
-import { syncWholeWorkspace } from './composables/useWorkspaceCloudBackup';
+import { syncWholeWorkspace, backfillWorkspaceCloudIndex } from './composables/useWorkspaceCloudBackup';
 import { readLocalProjectSnapshot, writeLocalProjectSnapshot, classifyConflictMergeability } from './utils/projectSnapshot';
 import { dedupeProjectName } from './utils/projectNaming';
 
@@ -335,6 +335,7 @@ const {
   addProjectMember: addCloudProjectMember,
   removeProjectMember: removeCloudProjectMember,
   listMyCloudProjects,
+  backfillUserProjectIndex,
   seedCloudProjectFromSnapshot,
   overwriteCloudProjectContent,
   fetchCloudProjectSnapshotOnce,
@@ -469,6 +470,26 @@ const syncWholeWorkspaceWithCloud = async () => {
     });
   } catch (e) {
     store.addLog(`Error en sincronitzar l'espai de treball amb el núvol: ${e.message}`, 'warning');
+  }
+  // Fase 39 (reforç, vegeu el pla): `backfillUserProjectIndex` (Fase 30)
+  // només es reparava per al projecte ACTIU en reconnectar -- qualsevol
+  // altre projecte ja vinculat però "adormit" (mai ha estat l'actiu en cap
+  // sessió des que l'índex existeix) quedava invisible per sempre a
+  // "Projectes als quals tens accés", encara que sincronitzés
+  // perfectament en segon pla -- la causa real d'un cas reportat on
+  // l'espai de treball mostrava més projectes "sincronitzats" que no pas
+  // "als quals tens accés". Es repara aquí per a TOT `savedProjectsList`,
+  // no només per al projecte actiu.
+  try {
+    await backfillWorkspaceCloudIndex({
+      savedProjectNames: savedProjectsList.value,
+      getLinkedId: (name) => localStorage.getItem(`${name}:cloudProjectId`),
+      backfillUserProjectIndex,
+      email: cloudCurrentUser.value.email,
+    });
+    await refreshMyCloudProjects();
+  } catch (e) {
+    store.addLog(`Error en reparar l'índex de projectes al núvol: ${e.message}`, 'warning');
   }
   // Si el projecte ACTIU acaba de quedar vinculat per l'escombrat de dalt
   // (cas sense xoc -- la còpia de seguretat l'ha creat i enllaçat ara

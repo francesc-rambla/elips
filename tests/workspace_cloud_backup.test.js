@@ -17,7 +17,7 @@
  */
 
 import { describe, it, expect, vi } from 'vitest';
-import { syncWholeWorkspace } from '../src/composables/useWorkspaceCloudBackup.js';
+import { syncWholeWorkspace, backfillWorkspaceCloudIndex } from '../src/composables/useWorkspaceCloudBackup.js';
 
 function makeDeps(overrides = {}) {
   const linked = new Set(overrides.linkedNames || []);
@@ -112,5 +112,54 @@ describe('syncWholeWorkspace (Fase 35: còpia de seguretat automàtica de tot l\
     await syncWholeWorkspace(deps);
     expect(seedCalls).toEqual([]);
     expect(conflicts).toEqual([{ localName: 'Mateixa', cloudProjectId: 'cloud-race', cloudProjectName: 'Mateixa' }]);
+  });
+
+  it('un projecte que falla en sembrar-se no bloqueja la resta de l\'escombrat (aïllament per projecte)', async () => {
+    const { deps, seedCalls, linkCalls, logs } = makeDeps({
+      savedProjectNames: ['Trencat', 'Bo'],
+      cloudProjects: [],
+      depOverrides: {
+        seedCloudProjectFromSnapshot: vi.fn(async (id, name, snapshot) => {
+          if (name === 'Trencat') throw new Error('simulated seed failure');
+          seedCalls.push({ id, name, snapshot });
+        }),
+      },
+    });
+    await syncWholeWorkspace(deps);
+    expect(seedCalls.map((c) => c.name)).toEqual(['Bo']);
+    expect(linkCalls.map((c) => c.name)).toEqual(['Bo']);
+    expect(logs.some((l) => l.text.includes('Trencat') && l.type === 'warning')).toBe(true);
+  });
+});
+
+describe('backfillWorkspaceCloudIndex (Fase 39: repara l\'índex de TOTS els projectes ja vinculats, no només l\'actiu)', () => {
+  it('crida backfillUserProjectIndex per a cada projecte ja vinculat, ignorant els que no ho estan', async () => {
+    const linkedIds = { Default: 'id-default', AltreProjecte: 'id-altre' };
+    const calls = [];
+    await backfillWorkspaceCloudIndex({
+      savedProjectNames: ['Default', 'AltreProjecte', 'NoVinculat'],
+      getLinkedId: (name) => linkedIds[name] || null,
+      backfillUserProjectIndex: async (id, email, name) => { calls.push({ id, email, name }); },
+      email: 'jo@test.com',
+    });
+    expect(calls).toEqual([
+      { id: 'id-default', email: 'jo@test.com', name: 'Default' },
+      { id: 'id-altre', email: 'jo@test.com', name: 'AltreProjecte' },
+    ]);
+  });
+
+  it('un projecte que falla en reparar-se no bloqueja la resta', async () => {
+    const linkedIds = { Trencat: 'id-1', Bo: 'id-2' };
+    const calls = [];
+    await backfillWorkspaceCloudIndex({
+      savedProjectNames: ['Trencat', 'Bo'],
+      getLinkedId: (name) => linkedIds[name],
+      backfillUserProjectIndex: async (id, email, name) => {
+        if (name === 'Trencat') throw new Error('simulated backfill failure');
+        calls.push(name);
+      },
+      email: 'jo@test.com',
+    });
+    expect(calls).toEqual(['Bo']);
   });
 });

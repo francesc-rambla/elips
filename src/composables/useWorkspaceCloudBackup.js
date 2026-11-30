@@ -66,19 +66,57 @@ export async function syncWholeWorkspace({
   const existingByName = new Map((await listMyCloudProjects()).map((p) => [p.projectName, p]));
   for (const name of savedProjectNames) {
     if (isLinked(name)) continue;
-    let match = existingByName.get(name);
-    if (!match && raceDelayMs > 0) {
-      await new Promise((resolve) => setTimeout(resolve, raceDelayMs));
-      match = new Map((await listMyCloudProjects()).map((p) => [p.projectName, p])).get(name);
+    // Aïllament per projecte: si un d'ells falla (p. ex. un canal de
+    // sembra puntualment trenca), la resta de l'escombrat ha de continuar
+    // -- sense això, un sol error el primer cop deixava TOTA la resta de
+    // l'espai de treball sense ni tan sols intentar-se en aquesta passada.
+    try {
+      let match = existingByName.get(name);
+      if (!match && raceDelayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, raceDelayMs));
+        match = new Map((await listMyCloudProjects()).map((p) => [p.projectName, p])).get(name);
+      }
+      if (match) {
+        onConflict({ localName: name, cloudProjectId: match.projectId, cloudProjectName: match.projectName });
+        continue;
+      }
+      const snapshot = await readLocalProjectSnapshot(name);
+      const id = generateId();
+      await seedCloudProjectFromSnapshot(id, name, snapshot);
+      linkProject(name, id);
+      logEvent(`Còpia de seguretat al núvol creada per al projecte '${name}'.`, 'info');
+    } catch (e) {
+      logEvent(`Error en sincronitzar '${name}' amb el núvol: ${e.message}`, 'warning');
     }
-    if (match) {
-      onConflict({ localName: name, cloudProjectId: match.projectId, cloudProjectName: match.projectName });
-      continue;
+  }
+}
+
+/**
+ * Fase 39 (reforç): `backfillUserProjectIndex` (useCloudSync.js, Fase 30)
+ * només es repara per al projecte ACTIU en reconnectar-s'hi
+ * (`activateCloudSync`) -- qualsevol altre projecte ja vinculat localment
+ * però "adormit" (mai ha estat l'actiu en aquesta ni cap altra sessió des
+ * que l'índex `userProjects/` existeix) es queda invisible per sempre a
+ * "Projectes als quals tens accés", encara que sincronitzi perfectament en
+ * segon pla. Aquesta funció repara l'índex de TOTS els projectes ja
+ * vinculats en el mateix escombrat d'inici de sessió -- no només el que es
+ * passi a reconnectar. `backfillUserProjectIndex` ja és best-effort i
+ * idempotent per si sola (mai llança); l'aïllament d'aquí és defensa en
+ * profunditat, no una necessitat coneguda.
+ */
+export async function backfillWorkspaceCloudIndex({
+  savedProjectNames,
+  getLinkedId,
+  backfillUserProjectIndex,
+  email,
+}) {
+  for (const name of savedProjectNames) {
+    const id = getLinkedId(name);
+    if (!id) continue;
+    try {
+      await backfillUserProjectIndex(id, email, name);
+    } catch (e) {
+      // Best-effort -- un projecte que falli no ha de bloquejar la resta.
     }
-    const snapshot = await readLocalProjectSnapshot(name);
-    const id = generateId();
-    await seedCloudProjectFromSnapshot(id, name, snapshot);
-    linkProject(name, id);
-    logEvent(`Còpia de seguretat al núvol creada per al projecte '${name}'.`, 'info');
   }
 }
