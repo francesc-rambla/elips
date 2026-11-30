@@ -88,7 +88,7 @@ const emit = defineEmits([
   'request-project-transfer', 'cloud-sign-in', 'cloud-sign-out',
   'activate-cloud-sync', 'join-cloud-project', 'deactivate-cloud-sync',
   'add-cloud-project-member', 'remove-cloud-project-member', 'open-cloud-project',
-  'resolve-cloud-conflict',
+  'resolve-cloud-conflict', 'rename-cloud-project',
 ]);
 
 const nameInput = ref(props.displayName);
@@ -167,6 +167,12 @@ const submitAddCloudMember = () => {
   if (!cloudNewMemberInput.value.trim()) return;
   emit('add-cloud-project-member', cloudNewMemberInput.value.trim());
   cloudNewMemberInput.value = '';
+};
+const submitRenameCloudProject = () => {
+  const current = props.cloudProjectAccess?.projectName || '';
+  const newName = prompt("Nou nom per a aquest projecte al núvol:", current);
+  if (!newName || !newName.trim() || newName.trim() === current) return;
+  emit('rename-cloud-project', newName.trim());
 };
 
 // Fase 33: tres pestanyes independents per als tres transports -- abans una
@@ -558,6 +564,11 @@ const copyToClipboard = async (text) => {
               </div>
 
               <template v-if="cloudSyncStatus === 'connected'">
+                <div v-if="isCloudProjectOwner" style="display: flex; align-items: center; gap: 6px;">
+                  <span style="font-size: 0.78rem; color: var(--text-secondary); flex-shrink: 0;">Nom al núvol:</span>
+                  <span style="font-size: 0.82rem; font-weight: 600; flex: 1;">{{ cloudProjectAccess?.projectName }}</span>
+                  <button type="button" class="btn-icon-only" style="border: none; background: none; cursor: pointer;" title="Canvia el nom d'aquest projecte al núvol" @click="submitRenameCloudProject">✏️</button>
+                </div>
                 <div style="display: flex; align-items: center; gap: 6px;">
                   <span style="font-size: 0.78rem; color: var(--text-secondary); flex-shrink: 0;">Identificador:</span>
                   <code style="font-size: 0.72rem; background: var(--bg-tertiary); padding: 2px 6px; border-radius: 4px; flex: 1; overflow-x: auto; white-space: nowrap;">{{ cloudProjectId }}</code>

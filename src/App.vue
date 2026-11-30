@@ -334,6 +334,7 @@ const {
   deactivateCloudSync,
   addProjectMember: addCloudProjectMember,
   removeProjectMember: removeCloudProjectMember,
+  renameCloudProject,
   listMyCloudProjects,
   backfillUserProjectIndex,
   seedCloudProjectFromSnapshot,
@@ -396,6 +397,13 @@ const handleRemoveCloudProjectMember = async (email) => {
     await removeCloudProjectMember(email);
   } catch (e) {
     alert(`Error en treure el membre: ${e.message}`);
+  }
+};
+const handleRenameCloudProject = async (newName) => {
+  try {
+    await renameCloudProject(newName);
+  } catch (e) {
+    alert(`Error en canviar el nom del projecte al núvol: ${e.message}`);
   }
 };
 
@@ -4172,6 +4180,7 @@ const generateDocuments = async () => {
       @deactivate-cloud-sync="handleDeactivateCloudSync"
       @add-cloud-project-member="handleAddCloudProjectMember"
       @remove-cloud-project-member="handleRemoveCloudProjectMember"
+      @rename-cloud-project="handleRenameCloudProject"
       @start-realtime-session="handleStartRealtimeSession"
       @join-realtime-session="handleJoinRealtimeSession"
       @stop-realtime-session="handleStopRealtimeSession"

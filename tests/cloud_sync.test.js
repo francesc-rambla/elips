@@ -1262,6 +1262,51 @@ describe('useCloudSync (Fase 30: identitat real del projecte + índex "projectes
       { projectId: dormantId, projectName: 'ProjecteAdormit', ownerEmail: 'owner@test.com' },
     ]);
   });
+
+  it('renameCloudProject corregeix el nom canònic a `_access/doc` i a l\'índex de TOTS els membres', async () => {
+    const backend = makeFakeFirestoreBackend();
+    const ownerAuth = makeCloudAuth('owner@test.com');
+    const ownerCloud = useCloudSync(ownerAuth, backend.createClientFor('owner@test.com'));
+    const id = await ownerCloud.activateCloudSync('Default');
+    await flush();
+    await ownerCloud.addProjectMember('membre@test.com');
+    await flush();
+
+    await ownerCloud.renameCloudProject('Suport ECTD2030');
+    await flush();
+
+    expect(backend.docsStore.get(`projects/${id}/_access/doc`).projectName).toBe('Suport ECTD2030');
+    expect(await ownerCloud.listMyCloudProjects()).toEqual([
+      { projectId: id, projectName: 'Suport ECTD2030', ownerEmail: 'owner@test.com' },
+    ]);
+
+    setActivePinia(createPinia());
+    const memberAuth = makeCloudAuth('membre@test.com');
+    const memberCloud = useCloudSync(memberAuth, backend.createClientFor('membre@test.com'));
+    expect(await memberCloud.listMyCloudProjects()).toEqual([
+      { projectId: id, projectName: 'Suport ECTD2030', ownerEmail: 'owner@test.com' },
+    ]);
+  });
+
+  it('renameCloudProject rep permission-denied si qui ho crida no és el propietari', async () => {
+    const backend = makeFakeFirestoreBackend();
+    const ownerAuth = makeCloudAuth('owner@test.com');
+    const ownerCloud = useCloudSync(ownerAuth, backend.createClientFor('owner@test.com'));
+    const id = await ownerCloud.activateCloudSync('Projecte Compartit');
+    await flush();
+    await ownerCloud.addProjectMember('membre@test.com');
+    await flush();
+
+    setActivePinia(createPinia());
+    localStorage.setItem('CopiaDelMembre:cloudProjectId', id);
+    const memberAuth = makeCloudAuth('membre@test.com');
+    const memberCloud = useCloudSync(memberAuth, backend.createClientFor('membre@test.com'));
+    await memberCloud.activateCloudSync('CopiaDelMembre');
+    await flush();
+
+    await expect(memberCloud.renameCloudProject('Nom Robat')).rejects.toThrow();
+    expect(backend.docsStore.get(`projects/${id}/_access/doc`).projectName).toBe('Projecte Compartit');
+  });
 });
 
 describe('useCloudSync (Fase 32: indicador de progrés durant la sincronització inicial)', () => {

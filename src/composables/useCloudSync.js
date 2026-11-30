@@ -1425,6 +1425,34 @@ export function useCloudSync(cloudAuth, getDb = defaultGetFirestoreModule, exter
     }
   }
 
+  // Corregeix el nom canònic d'un projecte al núvol (`_access/doc.projectName`)
+  // ja mal assignat -- p. ex. pel bug ja corregit (Fase 29/31) on unir-se a
+  // un projecte abans sobreescrivia el projecte local obert en lloc de
+  // crear-ne un de nou: dues persones podien acabar amb el mateix projecte
+  // al núvol etiquetat amb el nom LOCAL d'un dels dos dispositius en lloc
+  // del nom real. Només el propietari pot corregir-ho (mateix criteri que
+  // `addProjectMember`/`removeProjectMember`). Actualitza `_access/doc` MÉS
+  // la pròpia entrada a `userProjects/` de cada membre (propietari inclòs)
+  // -- sense això, la resta de membres seguirien veient el nom antic a
+  // "Projectes als quals tens accés" fins a la pròxima escriptura de
+  // qualsevol altra operació (p. ex. `addProjectMember`).
+  async function renameCloudProject(newName) {
+    const clean = (newName || '').trim();
+    if (!clean) return;
+    const { db, mod } = await getDb();
+    try {
+      await mod.updateDoc(accessDocRef(db, mod), { projectName: clean });
+      const members = projectAccess.value?.memberEmails || [];
+      await Promise.all(members.map((memberEmail) =>
+        writeUserProjectIndexEntry(normalizeEmail(memberEmail), cloudProjectId.value, clean, projectAccess.value?.ownerEmail)
+      ));
+      logCloudEvent(`El nom del projecte al núvol s'ha canviat a '${clean}'.`, 'success');
+    } catch (e) {
+      logCloudEvent(`Error en canviar el nom del projecte al núvol: ${e.message}`, 'error');
+      throw e;
+    }
+  }
+
   // Si es tanca la sessió del núvol mentre hi ha un projecte vinculat, les
   // regles de seguretat deixaran de concedir accés de seguida (ja no hi ha
   // `request.auth`) -- més net aturar-ho explícitament que esperar que
@@ -1485,6 +1513,7 @@ export function useCloudSync(cloudAuth, getDb = defaultGetFirestoreModule, exter
     deactivateCloudSync,
     addProjectMember,
     removeProjectMember,
+    renameCloudProject,
     listMyCloudProjects,
     backfillUserProjectIndex,
     seedCloudProjectFromSnapshot,
